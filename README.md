@@ -1,21 +1,57 @@
-# 项目名称
-描述脚本集合的用途，例如：用于系统检查和网卡配置的实用脚本。
+# Linux 服务器巡检与网卡配置
 
----
+| 脚本 | 用途 | 运行位置 |
+| --- | --- | --- |
+| [changeCard.sh](changeCard.sh) | 按检索顺序将万兆网卡重命名为 Wan 和 Lan | CentOS 7 / Debian 设备 |
+| [check_system.sh](check_system.sh) | 采集系统、硬件、网络及传感器信息 | CentOS / Debian 设备 |
+| [check_physical.py](script/check_physical.py) | 读取已回传的巡检报告，汇总规格、告警和 Ping 结果 | Ansible 控制端，Python 3.6 及以上，仅依赖标准库 |
 
-## 脚本说明
+## 下载
 
-### 1. `changeCard.sh`
-- **作用**: Centos7通用的网卡配置脚本，设备上线后，挂载执行此脚本，根据网卡检索顺序，将万兆网卡按排序更改为Wan和Lan。
-- **适用系统**: Centos7/Debian
+```bash
+git clone https://github.com/Alilioooo/Shell.git
+cd Shell
+```
 
-### 2. `check_system.sh`
-- **作用**: 检查 CentOS/Debain 系统的信息，包括硬件、网络和操作系统等。
-- **适用系统**: CentOS/Debain 系列。
----
+## 采集报告
 
-## 使用方法
-1. 下载脚本到本地：
-   ```bash
-   git clone https://github.com/Alilioooo/shell.git
-   cd  shell
+在每台被巡检设备上执行完整检查，将标准输出保存为 UTF-8 文本。例如：
+
+```bash
+bash check_system.sh > "$(hostname)-system.txt"
+```
+
+将同一批设备的报告回传到控制端项目根目录下的 `remote_host/system/`。每台设备使用唯一文件名，例如 `node01-system.txt`。汇总脚本以文件名前缀作为设备名，只读取指定目录下的 `*-system.txt`，不递归查找。不同批次请分目录存放。
+
+## 汇总物理机巡检结果
+
+在控制端项目根目录运行：
+
+```bash
+python3 script/check_physical.py
+```
+
+有 1～2 份可用报告时，逐台显示硬件、挂载、网卡和传感器明细。达到 3 份时，按实测规格分组，列出差异和设备告警。无法确认的项目单独列出。
+
+公网 Ping 按设备统计。内网检查依据同批报告中的内网 IPv4 地址和掩码核对同网段设备，分别统计 A → B 和 B → A。已知 VLAN 不同的接口不配对。缺少探测结果与实测丢包分开显示。汇总过程不会主动发送 Ping。
+
+### 可选参数
+
+| 参数 | 说明 |
+| --- | --- |
+| `--system-dir DIR` | 指定报告目录，默认使用 `remote_host/system` |
+| `--proclog-path PATH` | 在默认的 `/data/proclog` 之外允许其他绝对挂载路径，可重复指定 |
+| `--power-delta-w W` | 设置整机功耗偏高阈值，单位为瓦 |
+| `--temp-delta-c C` | 设置 CPU 温度偏高阈值，单位为摄氏度 |
+| `--no-color` | 禁用终端红色高亮，保留文字标记 |
+
+例如，允许额外挂载路径 `/srv/proclog`，将功耗和温度偏差阈值分别设为 50 W 和 10 °C：
+
+```bash
+python3 script/check_physical.py --system-dir ./remote_host/system \
+  --proclog-path /srv/proclog --power-delta-w 50 --temp-delta-c 10
+```
+
+默认不启用偏差告警。设置阈值后，至少需要 3 个有效样本，读数高于其余样本均值且差值超过阈值才告警。CPU 温度按插槽和传感器类型分别比较。
+
+**退出码**：至少有一份可用报告时返回 `0`，即使存在告警或部分文件读取失败。参数错误、目录不可读、没有匹配文件或没有可用报告时返回 `2`。
