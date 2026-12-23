@@ -40,6 +40,21 @@ warning() {
     color_line "$YELLOW" "$1"
 }
 
+show_device_info() {
+    local host_name
+    host_name=$(hostname 2>/dev/null)
+    section '设备信息：'
+    printf 'Hostname: %s\n' "${host_name:-无法获取}"
+    dmidecode -t 1 2>/dev/null | awk '
+        sub(/^[[:space:]]*Serial Number:[[:space:]]*/, "") { serial = $0; next }
+        sub(/^[[:space:]]*UUID:[[:space:]]*/, "") { uuid = $0 }
+        END {
+            print "Serial Number: " (serial != "" ? serial : "无法获取")
+            print "UUID: " (uuid != "" ? uuid : "无法获取")
+        }'
+    printf '\n'
+}
+
 # 按显示宽度排版 TSV，避免 C locale 下 column 将中文转成字节串。
 print_tsv_table() {
     awk -F '\t' '
@@ -91,7 +106,7 @@ show_help() {
   -t  IP 连通性（包含原有内网扫描及 Ping）
   -h  显示帮助
 
-多个检查项按上述顺序执行；重复选项只执行一次。
+巡检时先显示主机名、设备序列号和 UUID，再按上述顺序执行检查；重复选项只执行一次。
 依赖命令需提前安装。完整硬件查询及原有 Ping 用法建议以 root 执行。
 新增查询依赖 ethtool、ipmitool、sensors；无对应硬件支持时显示未知。
 EOF
@@ -1156,6 +1171,7 @@ main() {
         cpu=1; memory=1; system=1; proclog=1; disks=1; network=1; connectivity=1
         power=1; temperature=1; fans=1; supplies=1
     fi
+    show_device_info
     section '当前系统资源使用情况：'
     printf '\n'
     if [[ "$cpu" -eq 1 ]]; then check_cpu || status=1; fi
