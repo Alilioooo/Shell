@@ -1,5 +1,5 @@
 #!/bin/bash
-# 版本 2.2：CentOS / Debian 系统巡检。无参数执行全部检查，带参数只执行选中项。
+# 版本 2.3：CentOS / Debian 系统巡检。无参数执行全部检查，带参数只执行选中项。
 # 不修改分区、文件系统、挂载配置或网络配置。
 # 不启用 set -e：某项查询失败或 Ping 丢包不应中断其余检查。
 
@@ -89,10 +89,12 @@ show_help() {
     cat <<EOF
 用法：
   $script_name              执行全部检查
+  $script_name -i           只显示设备信息
   $script_name -m           只检查内存
   $script_name -m -d        检查内存和硬盘（也可写成 -md）
 
 检查项：
+  -i  设备信息（主机名、序列号和 UUID）
   -c  CPU 核心
   -m  内存容量及插槽
   -s  系统盘及分区
@@ -106,7 +108,8 @@ show_help() {
   -t  IP 连通性（包含原有内网扫描及 Ping）
   -h  显示帮助
 
-巡检时先显示主机名、设备序列号和 UUID，再按上述顺序执行检查；重复选项只执行一次。
+单独使用 -i 时只显示设备信息。其他巡检也会先显示一次设备信息。
+多个检查项按上述顺序执行，重复选项只执行一次。
 依赖命令需提前安装。完整硬件查询及原有 Ping 用法建议以 root 执行。
 新增查询依赖 ethtool、ipmitool、sensors；无对应硬件支持时显示未知。
 EOF
@@ -1138,11 +1141,12 @@ check_power_supplies() {
 
 # ---------- 入口：参数先全部校验，再开始检查 ----------
 main() {
-    local option OPTIND=1 OPTARG
+    local option OPTIND=1 OPTARG info=0
     local cpu=0 memory=0 system=0 proclog=0 disks=0 network=0 connectivity=0 help=0
     local power=0 temperature=0 fans=0 supplies=0 selected=0 status=0
-    while getopts ':cmspdntwTfPh' option; do
+    while getopts ':icmspdntwTfPh' option; do
         case "$option" in
+            i) info=1 ;;
             c) cpu=1; selected=1 ;;
             m) memory=1; selected=1 ;;
             s) system=1; selected=1 ;;
@@ -1167,11 +1171,14 @@ main() {
         show_help "$0"
         return 0
     fi
+    show_device_info
     if [[ "$selected" -eq 0 ]]; then
+        if [[ "$info" -eq 1 ]]; then
+            return 0
+        fi
         cpu=1; memory=1; system=1; proclog=1; disks=1; network=1; connectivity=1
         power=1; temperature=1; fans=1; supplies=1
     fi
-    show_device_info
     section '当前系统资源使用情况：'
     printf '\n'
     if [[ "$cpu" -eq 1 ]]; then check_cpu || status=1; fi
