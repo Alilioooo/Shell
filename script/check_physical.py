@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# 版本 1.1：新增系统盘 SWAP 启用状态和 32G 容量检查。
 """
 check_physical.py
 功能：在 Ansible 控制端读取 *-system.txt，检查单台设备并汇总同批设备的规格和状态。
@@ -27,6 +28,7 @@ from decimal import Decimal
 from pathlib import Path
 
 DEFAULT_DIR = Path("remote_host/system")
+EXPECTED_SWAP_SIZE = "32G"
 SUFFIX = "-system.txt"
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 SEPARATOR = re.compile(r"-{10,}")
@@ -156,6 +158,44 @@ def read_block_rows(lines):
             yield BlockDevice(row[1], row[2], parts[-1], mount)
 
 
+def check_swap(report, system):
+    """按系统盘表中的设备逐个核对 SWAP，类型为 swap 不等于已经启用。"""
+    devices = {}
+    incomplete = False
+    for line in system:
+        if not re.search(r"\s(?:swap|\[SWAP\])(?:\s|$)", line, re.IGNORECASE):
+            continue
+        # 同一逻辑卷可能出现在多个底层系统盘下，只检查一次。
+        row = next(read_block_rows([line]), None)
+        if row is None:
+            incomplete = True
+            continue
+        devices[row.name] = row
+
+    report.swap_details = []
+    report.swap_issues = []
+    expected = normalize_size(EXPECTED_SWAP_SIZE)
+    for row in devices.values():
+        active = row.mount == "[SWAP]"
+        state = "已启用 [SWAP]" if active else "未启用"
+        report.swap_details.append("{}  {}  {}".format(row.name, row.size, state))
+        if not active:
+            report.swap_issues.append("{} 未启用，未见 [SWAP] 标记".format(row.name))
+        if normalize_size(row.size) != expected:
+            report.swap_issues.append("{} 容量不符，实际 {}，要求 {}".format(
+                row.name, row.size, EXPECTED_SWAP_SIZE))
+
+    # 只有能看到根挂载点时，才把缺少 SWAP 记录判为异常。
+    if not devices and not incomplete and any(row.mount == "/" for row in report.root_rows):
+        report.swap_issues.append("系统盘分区表中未发现 SWAP，要求启用 {} SWAP".format(EXPECTED_SWAP_SIZE))
+    if report.swap_issues:
+        report.swap_status = "异常"
+    elif incomplete or not devices:
+        report.swap_status = None
+    else:
+        report.swap_status = "已启用且容量为 " + EXPECTED_SWAP_SIZE
+
+
 def read_storage(report):
     """读取系统盘、proclog 明细、整盘分类和排除系统盘的数据盘总览。"""
     system = report.sections.get("root", [])
@@ -166,6 +206,7 @@ def read_storage(report):
         if device and device.startswith("/dev/"):
             report.root_disks.append(device)
     report.root_rows = list(read_block_rows(system))
+    check_swap(report, system)
 
     section = report.sections.get("proclog", [])
     mounts = {}
@@ -597,6 +638,10 @@ def storage_text(report, allowed):
             print("  系统盘挂载  " + "，".join(dict.fromkeys(mounts)))
     else:
         print("  系统盘  未采集或无法确认")
+    for detail in report.swap_details:
+        print("  SWAP  " + detail)
+    if report.swap_status is None:
+        print("  SWAP  未采集或无法确认")
     mounts, _ = mount_check(report, allowed)
     for mount in mounts:
         print("  日志挂载  " + "  ".join(filter(None, mount)))
@@ -947,6 +992,8 @@ def show_absolute_findings(report, options, output):
         output.warning(host, "超线程" + report.smt)
     if report.root_rows and not any(row.mount == "/" for row in report.root_rows):
         output.warning(host, "系统盘报告中未找到根挂载点 /")
+    for issue in report.swap_issues:
+        output.warning(host, "SWAP  " + issue)
     _, issue = mount_check(report, options.proclog_paths)
     if issue:
         output.warning(host, issue)
@@ -1172,6 +1219,7 @@ def show_batch(reports, options, unavailable, output):
                       lambda n: "{} 核".format(n), output=output)
     show_memory(reports, output)
     show_disks(reports, output)
+    show_distribution("SWAP", [(report, report.swap_status) for report in reports])
     show_batch_mounts(reports, options.proclog_paths)
 
     show_addresses(reports, unavailable, output)
